@@ -44,11 +44,29 @@ def exists(settings: Settings, sandbox_id: object) -> bool:
     return is_valid_id(sandbox_id) and _paths(settings, str(sandbox_id)).database.is_file()
 
 
+def _tables(database: Path) -> frozenset[str]:
+    conn = sqlite3.connect(database)
+    try:
+        return frozenset(row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'"))
+    finally:
+        conn.close()
+
+
+_seed_tables: dict[Path, frozenset[str]] = {}
+"""The seeded database's tables, read once per process: app/seed.py adds tables at startup only."""
+
+
 def resolve(settings: Settings, sandbox_id: str) -> Storage:
     """The visitor's sandbox, created from the seeded database on first use, and marked as used now."""
     if not is_valid_id(sandbox_id):
         raise ValueError("Invalid sandbox id")
     storage = _paths(settings, sandbox_id)
+    if settings.database_path not in _seed_tables:
+        _seed_tables[settings.database_path] = _tables(settings.database_path)
+    # A copy made before a deploy that added a table (orders, for Work with Records) is replaced: its visitor starts over
+    if storage.database.is_file() and _tables(storage.database) != _seed_tables[settings.database_path]:
+        for suffix in ("", "-wal", "-shm"):
+            Path(f"{storage.database}{suffix}").unlink(missing_ok=True)
     if not storage.database.is_file():
         storage.files.mkdir(parents=True, exist_ok=True)
         # backup(), not a file copy: the seeded database is in WAL mode and may have pages in its -wal file

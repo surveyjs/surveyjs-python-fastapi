@@ -12,7 +12,6 @@ router = APIRouter()
 
 
 # region sjs:dashboard.server
-# GET /api/responses?formId=&includeCreatedAt=&from=&to=&limit=&offset=
 @router.get("/api/responses")
 def responses(
     db: Db,
@@ -23,14 +22,15 @@ def responses(
     limit: int = 500,
     offset: int = 0,
 ) -> Response:
-    rows = db.execute(   # ISO 8601 UTC strings compare as dates; `to` includes that whole day
+    rows = db.execute(
         "SELECT data, created_at FROM responses WHERE form_id = ? AND created_at >= ?"
         " AND (? = '' OR substr(created_at, 1, 10) <= ?) ORDER BY created_at, id LIMIT ? OFFSET ?",
-        (form_id, since, to, to, min(max(limit, 1), 5000), max(offset, 0)),   # page on the server for large volumes
+        (form_id, since, to, to, min(max(limit, 1), 5000), max(offset, 0)),
     ).fetchall()
 
-    # Include submission dates separately when requested by Dashboard
+    # Return submission dates alongside the answers for Dashboard's date filter
     if include_created_at:
         return JSONResponse([{"data": json.loads(row["data"]), "createdAt": row["created_at"]} for row in rows])
-    return Response("[" + ",".join(row["data"] for row in rows) + "]", media_type="application/json")   # as stored
+    # Reuse the stored JSON text when returning answers alone
+    return Response("[" + ",".join(row["data"] for row in rows) + "]", media_type="application/json")
 # endregion

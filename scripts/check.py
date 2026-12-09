@@ -1,9 +1,9 @@
-"""python -m scripts.check [--complete]: does this repo still match the integration docs (server-integration-v4)?
+"""python -m scripts.check [--complete]: does this repo still match the integration docs (server-integration-v5)?
 
 The manifest's files and regions, the region rules (no nesting, short, no plumbing in server regions), shared/
 against its SHA256SUMS, the SurveyJS pins against shared/surveyjs-version.json, the service revision against
 docker-compose.yml, the requirements pins, and the README's docs links. With --complete (CI, the end of a run)
-all 18 examples must be in the manifest.
+all 21 examples must be in the manifest.
 """
 
 import sys
@@ -23,13 +23,16 @@ sys.path.insert(0, str(ROOT))
 from app.demo.code_panel import regions_in  # noqa: E402  (after the version check)
 
 STEPS = ["save-response", "load-definition-variables-data", "resume-progress", "store-files", "choices-from-web",
-         "async-functions", "relational-storage", "fill-together", "dashboard", "creator-load-save", "creator-uploads",
+         "async-functions", "relational-storage", "fill-together", "records-load", "records-query", "records-edit",
+         "dashboard", "creator-load-save", "creator-uploads",
          "ai-translation", "variable-presets", "edit-together", "validate-response", "lint-definition", "server-pdf",
          "extract-from-paper"]
-REGION_SOURCES = ["app/routes", "app/relay", "shared/client"]
+REGION_SOURCES = ["app/routes", "app/relay", "app/integration", "shared/client"]
 RELAY_FILES = ["app/routes/fill_together.py", "app/routes/edit_together.py"]
 MAX_REGION_LINES = 24
 MAX_RELAY_REGION_LINES = 60
+FILTER_FILE = "app/integration/filter_tree.py"
+MAX_FILTER_REGION_LINES = 59   # records-query.filter: the filter tree as SQL, the one long server region
 DOCS = "https://surveyjs.io/documentation/backend-integration-python-fastapi"
 # This platform's plumbing: a server region calls app/integration/ or app/db.py for these instead of showing them
 PLUMBING = ["sqlite3", "lastrowid", "json.dumps", "ensure_ascii", "httpx2", "TimeoutException", "ConnectError",
@@ -50,8 +53,8 @@ def check(complete: bool) -> list[str]:
 
     # ---- shared/: CONTRACT, UPSTREAM and the hashes (shared/ is a copy: fixes go to surveyjs-php-laravel)
     contract = read("shared/CONTRACT").strip() if (ROOT / "shared/CONTRACT").is_file() else ""
-    if contract != "server-integration-v4":
-        errors.append(f'shared/CONTRACT must read server-integration-v4, found "{contract}"')
+    if contract != "server-integration-v5":
+        errors.append(f'shared/CONTRACT must read server-integration-v5, found "{contract}"')
     upstream = read("shared/UPSTREAM").strip() if (ROOT / "shared/UPSTREAM").is_file() else ""
     if not re.fullmatch(r"surveyjs/surveyjs-php-laravel@[0-9a-f]{7,40}", upstream):
         errors.append(f'shared/UPSTREAM must name the copied commit (surveyjs/surveyjs-php-laravel@<sha>), found "{upstream}"')
@@ -68,6 +71,8 @@ def check(complete: bool) -> list[str]:
 
     # ---- versions: the manifest, shared/surveyjs-version.json and package.json pin the same SurveyJS
     manifest = json.loads(read("surveyjs-integration.json"))
+    if manifest.get("contract") != contract:
+        errors.append(f'contract in the manifest is {manifest.get("contract")}, shared/CONTRACT says {contract}')
     version = json.loads(read("shared/surveyjs-version.json"))["version"]
     if manifest.get("surveyjsVersion") != version:
         errors.append(f"surveyjsVersion in the manifest is {manifest.get('surveyjsVersion')}, shared/surveyjs-version.json says {version}")
@@ -119,7 +124,8 @@ def check(complete: bool) -> list[str]:
         for region_id, region in regions_in(path).items():
             found.setdefault(region_id, []).append(path)
             lines = region.end - region.start + 1
-            limit = MAX_RELAY_REGION_LINES if path in RELAY_FILES else MAX_REGION_LINES
+            limit = (MAX_RELAY_REGION_LINES if path in RELAY_FILES else MAX_FILTER_REGION_LINES if path == FILTER_FILE
+                     else MAX_REGION_LINES)
             if lines > limit:
                 errors.append(f"Region sjs:{region_id} in {path} has {lines} lines (at most {limit})")
             if region.count > 1:

@@ -1,7 +1,7 @@
 """Creates the tables and seeds them from shared/seed/*.json, the files every platform seeds from.
 
-Idempotent: an existing database keeps its data and only gains the forms it is missing. The app's
-lifespan runs it at every start, so a fresh DATA_DIR is ready on the first request.
+Idempotent: an existing database keeps its data and only gains the forms it is missing, and the orders when it
+has none. The app's lifespan runs it at every start, so a fresh DATA_DIR is ready on the first request.
 """
 
 import json
@@ -16,6 +16,7 @@ from app.settings import ROOT
 
 # The tables the integration docs name. Definitions, responses, progress and presets are JSON documents
 # kept as text, exactly as they arrived. created_at is ISO 8601 UTC, so `created_at >= ?` compares dates.
+# orders (Work with Records) has a real column per field: the records examples filter and sort them in SQL.
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE,
@@ -38,6 +39,10 @@ CREATE TABLE IF NOT EXISTS claims (
     customer_email TEXT, amount REAL
 );
 CREATE TABLE IF NOT EXISTS variable_presets (key TEXT PRIMARY KEY, json TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, customer TEXT, country TEXT, product TEXT, quantity INTEGER, amount REAL,
+    ordered_on TEXT, status TEXT, priority INTEGER NOT NULL DEFAULT 0
+);
 """
 
 
@@ -62,6 +67,10 @@ def seed(path: Path) -> bool:
         for key, file in _shared("seed/forms.json").items():
             db.execute("INSERT OR IGNORE INTO forms (key, json) VALUES (?, ?)", (key, dumps(_shared(f"definitions/{file}"))))
 
+        # The orders whenever the table is empty, so a database seeded before Work with Records gets them too
+        if db.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 0:
+            seed_orders(db)
+
         if db.execute("SELECT COUNT(*) FROM users").fetchone()[0] > 0:
             return False
 
@@ -70,6 +79,15 @@ def seed(path: Path) -> bool:
         return True
     finally:
         db.close()
+
+
+def seed_orders(db: sqlite3.Connection) -> None:
+    """Replace every order with shared/seed/orders.json: the first seed, and records-edit's Start over."""
+    columns = ("id", "customer", "country", "product", "quantity", "amount", "ordered_on", "status", "priority")
+    with transaction(db):
+        db.execute("DELETE FROM orders")
+        db.executemany(f"INSERT INTO orders ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})",
+                       [tuple(order[column] for column in columns) for order in _shared("seed/orders.json")])
 
 
 def _seed_rows(db: sqlite3.Connection) -> None:

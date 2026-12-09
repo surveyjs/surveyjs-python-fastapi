@@ -34,52 +34,52 @@ def seed(db: Connection, record_id: str) -> tuple[Any, dict[str, Any]]:
 
 
 # region sjs:fill-together.server
-# The relay runs in this app's process, on its port, and relays JSON: it never parses the definition
 @router.websocket("/ws/rooms/{record_id}")
 async def fill_together(websocket: WebSocket, record_id: RecordId, user: CurrentUser, rooms: Rooms,
                         room_key: FillRoomKey, db: Db, name: str = "") -> None:
-    if user is None or room_key is None:   # the demo_user cookie stands in for your real session check
-        await websocket.close(code=1008)   # before accept(): the browser sees a refused handshake
+    if user is None or room_key is None:
+        await websocket.close(code=1008)
         return
     await websocket.accept()
-    room = rooms.join(room_key, lambda: seed(db, record_id))   # the definition + the saved answers
+    # Start each new room with the form schema and saved answers
+    room = rooms.join(room_key, lambda: seed(db, record_id))
     client = room.add(websocket, display_name(name, user.name))
     client.send({"type": "init", "clientId": client.id, "name": client.name, "colorIndex": room.color_index(client),
                  "seed": room.seed, "values": room.values, "peers": room.roster(client),
                  "sessionId": room.session_id, "responseId": room.response_id})
     try:
         async for raw in websocket.iter_text():
-            message = parse(raw)   # objects stay objects: {} is relayed as {}
+            message = parse(raw)
             if not isinstance(message, dict):
                 continue
             kind = message.get("type")
             if kind == "complete" and isinstance(message.get("data"), dict):
                 await complete(room, client, message["data"], db)
             elif kind == "value" and isinstance(message.get("key"), str) and room.response_id is None:
-                room.values[message["key"]] = message.get("value")   # last write wins
+                room.values[message["key"]] = message.get("value")
                 room.broadcast(client, {"type": "value", "from": client.id, "key": message["key"],
                                         "value": message.get("value")})
             elif kind == "presence" and message.get("state") is not None and len(raw) <= 4096:
-                retain = message.get("retain") is not False   # stamp identity, relay
+                retain = message.get("retain") is not False
                 if retain:
                     client.state = message["state"]
                 room.broadcast(client, {"type": "peer", "retain": retain, "peer": room.peer(client, message["state"])},
                                droppable=not retain)
-            # unknown types: ignore
     except WebSocketDisconnect:
         pass
     finally:
-        rooms.leave(room_key, client)   # peer-left to the others; the room is dropped 2 s after the last leaves
+        # Give participants time to reconnect
+        rooms.leave(room_key, client)
 # endregion
 
 
 # region sjs:fill-together.complete
-# Save once per room session and send the same confirmation to every participant
+# Save one response per room session and send its ID to every participant
 async def complete(room: FillRoom, sender: Participant, data: dict[str, Any], db: Connection) -> None:
-    async with room.lock:   # two completes at once: the second waits, then finds the saved id
+    async with room.lock:
         if room.response_id is None:
             try:
-                room.response_id = await run_in_threadpool(insert_response, db, "job-sheet", data)   # as save-response does
+                room.response_id = await run_in_threadpool(insert_response, db, "job-sheet", data)
             except Exception:
                 log.exception("fill-together: couldn't save the job sheet")
                 sender.send({"type": "save-error", "error": "Couldn't save the job sheet. Please try again."})

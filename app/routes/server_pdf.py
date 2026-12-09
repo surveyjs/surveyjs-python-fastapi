@@ -15,13 +15,13 @@ DEFINITIONS = ROOT / "shared" / "definitions"
 
 
 # region sjs:server-pdf.server
-# GET /api/claims/{id}/pdf — ask the SurveyJS service for the filled form and pass the PDF through
 @router.get("/api/claims/{id}/pdf")
 async def claim_pdf(id: int, db: Db, surveyjs: SurveyJs) -> Response:
     claim = db.execute("SELECT definition_version, data FROM responses WHERE form_id = 'claim' AND id = ?", (id,)).fetchone()
     if claim is None:
         raise HTTPException(404, "Unknown claim")
-    match claim["definition_version"]:   # use the schema version recorded with the response
+    # Use the schema version recorded with the response when available
+    match claim["definition_version"]:
         case "v1" | "v2" as version:
             definition = (DEFINITIONS / f"relational-storage.{version}.json").read_text(encoding="utf-8")
         case None:

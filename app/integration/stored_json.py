@@ -35,6 +35,19 @@ JsonBody = Annotated[Any, Depends(json_body)]
 """Any JSON value, as sent: each handler checks its own envelope."""
 
 
+async def json_or_none(request: Request) -> Any:
+    """The request body as parsed JSON, or None when it isn't JSON. For the records endpoints, whose own check refuses
+    both with its own error ("Expected { skip, take, filter, sort }", "Expected an order: a JSON object")."""
+    try:
+        return json.loads(await request.body(), parse_constant=_reject_constant)
+    except (ValueError, RecursionError):
+        return None
+
+
+JsonOrNone = Annotated[Any, Depends(json_or_none)]
+"""Any JSON value, as sent, or None for a body that isn't JSON."""
+
+
 def dumps(value: Any) -> str:
     """JSON text for storage: ensure_ascii=False keeps "naïve — 東京" readable, compact separators, 1.0 stays 1.0."""
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)

@@ -91,7 +91,10 @@ def main() -> int:
     except RuntimeError as error:
         print(error, file=sys.stderr)
     finally:
-        app.terminate()
+        if os.name == "nt":   # a venv's python.exe is a launcher: terminate() would leave its uvicorn child running
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(app.pid)], capture_output=True)
+        else:
+            app.terminate()
         try:
             app.wait(timeout=10)
         except subprocess.TimeoutExpired:

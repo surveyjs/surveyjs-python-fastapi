@@ -8,7 +8,9 @@ httpx2 doesn't raise on 4xx or 5xx, and the service answers some errors with 200
 alone never means success, so each route compares the answer itself (fail closed).
 """
 
+import json
 import logging
+from contextlib import suppress
 from typing import Annotated, Any, NoReturn
 
 import httpx2
@@ -44,6 +46,13 @@ class SurveyJsService:
         except httpx2.TransportError as error:   # the connection broke mid-answer
             log.error("SurveyJS service: %s failed: %s", path, type(error).__name__)
             raise HTTPException(502, "SurveyJS service error") from None
+
+    @staticmethod
+    def json_of(answer: httpx2.Response) -> Any:
+        """The answer's JSON, or None when it isn't JSON: the route matches None with nothing, so it fails closed."""
+        with suppress(ValueError):   # JSONDecodeError and UnicodeDecodeError are ValueErrors
+            return json.loads(answer.content)
+        return None
 
     @staticmethod
     def unexpected(path: str, answer: httpx2.Response, message: str = "SurveyJS service error", *,

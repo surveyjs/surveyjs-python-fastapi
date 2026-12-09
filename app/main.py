@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app import errors, pages
 from app.body_limit import BodyLimit
-from app.demo import ai_limit, stored, upload_limit
+from app.demo import ai_limit, orders, stored, upload_limit
 from app.demo.cache_header import DemoCacheHeader
 from app.demo.pruner import prune_hourly
 from app.demo.sandbox import DemoSandbox
@@ -35,6 +35,9 @@ from app.routes import (
     fill_together,
     lint_definition,
     load_definition_variables_data,
+    records_edit,
+    records_load,
+    records_query,
     relational_storage,
     resume_progress,
     save_response,
@@ -101,13 +104,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.mount(f"/shared/{folder}", StaticFiles(directory=ROOT / "shared" / folder), name=f"shared-{folder}")
     app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 
-    # Demo only: the catalog, the example pages and the Data panel
+    # Demo only: the catalog, the example pages, the Data panel and records-edit's Start over
     app.include_router(pages.router)
     app.include_router(stored.router)
+    app.include_router(orders.router)   # POST /demo/orders/reset
 
     # Demo only: the 5 MB upload cap and the 20 AI calls a day of the hosted demo (DEMO_MODE=true)
     demo_uploads = [Depends(upload_limit.demo_upload_limit)]
     demo_ai = [Depends(ai_limit.demo_ai_limit)]
+    # Demo only: records-edit's "Fail the next write" (X-Demo-Fail answers 503 before the route runs)
+    demo_fail = [Depends(orders.demo_fail_write)]
 
     # Run Forms
     app.include_router(validate_response.router if settings.validate_responses else save_response.router)  # POST /api/responses
@@ -118,6 +124,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(async_functions.router)                  # GET /api/customers/exists, GET /api/shipping
     app.include_router(relational_storage.router)               # POST /api/claims
     app.include_router(fill_together.router)                    # WebSocket /ws/rooms/{record_id}
+
+    # Work with Records (records-edit reads with records-load's GET /api/orders)
+    app.include_router(records_load.router)                     # GET /api/orders
+    app.include_router(records_query.router)                    # POST /api/orders/query, POST /api/orders/count
+    app.include_router(records_edit.router, dependencies=demo_fail)   # POST /api/orders, PATCH|DELETE /api/orders/{id}
 
     # Analyze Results with Dashboard
     app.include_router(dashboard.router)                        # GET /api/responses

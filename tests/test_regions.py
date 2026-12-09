@@ -16,33 +16,50 @@ def region(path: str, id: str) -> str:
     return found.code
 
 
+RAW_BODY = "Decode the raw body so that empty JSON objects stay objects"
+DECODE = "JsonBody"   # app/integration/stored_json.py: json.loads of the raw body, not a Pydantic model
+
+
 def test_the_pitfall_comments_are_inside_the_regions() -> None:
+    """The texts are the reference's DisplayedRegionsTest (the meta prompt's "The comments a test checks"), with this
+    platform's code for the reference's part."""
     pitfalls = [
-        ("app/routes/save_response.py", "save-response.server", ["The raw body, not a Pydantic model", "{} stays {}"]),
-        ("app/routes/resume_progress.py", "resume-progress.server", ["The raw body, not a Pydantic model", "{} stays {}"]),
-        ("app/routes/relational_storage.py", "relational-storage.server", ["The raw body, not a Pydantic model", "keys come from valueName"]),
-        ("app/routes/creator_load_save.py", "creator-load-save.server", ["The raw body, not a Pydantic model", "{} stays {}"]),
-        ("app/routes/variable_presets.py", "variable-presets.server", ["The raw body, not a Pydantic model", "{} stays {}"]),
-        ("app/routes/validate_response.py", "validate-response.server", ["The raw body, not a Pydantic model", "fail closed"]),
-        ("app/routes/lint_definition.py", "lint-definition.server", ["keeps {} as {}", "fail closed"]),
-        ("app/routes/store_files.py", "store-files.server", ['"files[]"', "by the bytes, never the client's type",
-                                                              "never by the client"]),
-        ("app/routes/store_files.py", "store-files.download", ["404, not 403", "nosniff and sandbox"]),
-        ("app/routes/choices_from_web.py", "choices-from-web.server", ["the browser can't call a service without CORS"]),
-        ("app/routes/dashboard.py", "dashboard.server", ["as stored", "ISO 8601 UTC strings compare as dates"]),
-        ("app/routes/extract_from_paper.py", "extract-from-paper.server", ["JSON with base64", "logged by status only"]),
-        ("app/routes/load_definition_variables_data.py", "load-definition-variables-data.server", ["tojson"]),
-        ("app/routes/fill_together.py", "fill-together.server", ["real session check", "refused handshake"]),
-        ("app/routes/edit_together.py", "edit-together.server", ["editing together is for editors"]),
+        ("app/routes/save_response.py", "save-response.server", [RAW_BODY, DECODE]),
+        ("app/routes/load_definition_variables_data.py", "load-definition-variables-data.server",
+         ["Return an empty JSON object when there are no saved answers", "else {}"]),
+        ("app/routes/resume_progress.py", "resume-progress.server", [RAW_BODY, DECODE]),
+        ("app/routes/store_files.py", "store-files.server", ["Use a generated storage key and keep the original filename as metadata"]),
+        ("app/routes/store_files.py", "store-files.download",
+         ["Use the same status for missing and inaccessible files to conceal their existence", "404", "nosniff", "sandbox"]),
+        ("app/routes/relational_storage.py", "relational-storage.server", [RAW_BODY, DECODE]),
+        ("app/routes/dashboard.py", "dashboard.server", ["Reuse the stored JSON text when returning answers alone"]),
+        ("app/routes/creator_load_save.py", "creator-load-save.server", [RAW_BODY, DECODE]),
+        ("app/routes/variable_presets.py", "variable-presets.server", [RAW_BODY, DECODE]),
+        ("app/routes/validate_response.py", "validate-response.server",
+         [RAW_BODY, DECODE, "An empty JSON object is the validator's success result"]),
+        ("app/routes/lint_definition.py", "lint-definition.server", [RAW_BODY, DECODE]),
+        ("app/routes/records_query.py", "records-query.server",
+         ["Use the order ID to break ties", "Count all matching orders before taking a page"]),
+        ("app/integration/filter_tree.py", "records-query.filter",
+         ["Include null values in negated comparisons", "Apply trimmed, case-insensitive text equality"]),
+        ("app/routes/records_edit.py", "records-edit.server",
+         ["Return the saved order so that the matrix can use its assigned ID", "Update only the fields sent by the client"]),
     ]
     for path, id, comments in pitfalls:
         code = region(path, id)
         for comment in comments:
-            assert comment in code, f"sjs:{id} explains: {comment}"
+            assert comment in code, f"sjs:{id} lost: {comment}"
+
+
+def test_the_fastapi_pitfalls_are_in_the_regions() -> None:
+    """This platform's own: Option A escapes with Jinja's tojson, and every value of a filter reaches SQL as a "?"."""
+    assert "tojson" in region("app/routes/load_definition_variables_data.py", "load-definition-variables-data.server")
+    query = region("app/integration/filter_tree.py", "records-query.filter")
+    assert "bind(" in query and "ESCAPE '!'" in query
 
 
 def test_server_regions_show_no_plumbing() -> None:
-    for path in sorted((ROOT / "app" / "routes").glob("*.py")):
+    for path in [*sorted((ROOT / "app" / "routes").glob("*.py")), ROOT / "app" / "integration" / "filter_tree.py"]:
         for id, found in regions_in(path.relative_to(ROOT).as_posix()).items():
             for token in PLUMBING:
                 assert token not in found.code, f"sjs:{id} shows {token}"

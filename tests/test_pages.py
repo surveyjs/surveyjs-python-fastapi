@@ -11,13 +11,15 @@ from fastapi.testclient import TestClient
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from app.demo.manifest import read_manifest
+from app.frontend import import_map as served_import_map
 from app.main import create_app
+from app.settings import ROOT
 from tests.conftest import Api, make_settings, page_config, start_app
 
 STEPS = read_manifest()["steps"]
 SLUGS = [step["slug"] for step in STEPS]
 START_OVER = ["save-response", "load-definition-variables-data", "resume-progress", "store-files", "choices-from-web",
-              "async-functions", "relational-storage", "validate-response", "extract-from-paper"]
+              "async-functions", "relational-storage", "records-edit", "validate-response", "extract-from-paper"]
 SPECIFIERS = ["survey-core", "survey-core/collaboration", "survey-core/i18n", "survey-js-ui", "survey-creator-core",
               "survey-creator-core/collaboration", "survey-creator-js", "survey-analytics", "chart.js", "@kurkle/color",
               "lodash/debounce", "highlight.js/lib/core", "highlight.js/lib/languages/python"]
@@ -25,6 +27,15 @@ SPECIFIERS = ["survey-core", "survey-core/collaboration", "survey-core/i18n", "s
 
 def import_map(html: str) -> dict:
     return json.loads(re.search(r'<script type="importmap">(.*?)</script>', html).group(1))
+
+
+def test_every_bare_import_of_the_shared_modules_is_in_the_import_map() -> None:
+    """A new copy of shared/ can import a package the map doesn't name yet (highlight.js's java, 3.3.1): the browser
+    then refuses the whole module."""
+    imports = served_import_map()["imports"]
+    for path in sorted([*(ROOT / "shared" / "client").glob("*.js"), *(ROOT / "shared" / "ui").glob("*.js")]):
+        for specifier in re.findall(r"""^\s*import\s[^'"]*?['"]([^'"./][^'"]*)['"]""", path.read_text(encoding="utf-8"), re.M):
+            assert specifier in imports, f"{path.name} imports {specifier}"
 
 
 def stylesheets(html: str) -> list[str]:
@@ -64,7 +75,7 @@ def test_a_script_tag_in_a_stored_definition_or_a_query_value_cant_end_the_inlin
     assert "</script><b>" not in record and "&lt;/script&gt;&lt;b&gt;" in record
 
 
-def test_start_over_is_on_exactly_the_nine_pages_between_the_other_actions_and_the_component(api: Api) -> None:
+def test_start_over_is_on_exactly_the_ten_pages_between_the_other_actions_and_the_component(api: Api) -> None:
     for slug in SLUGS:
         html = api.get(f"/examples/{slug}").text
         assert ('id="start-over"' in html) == (slug in START_OVER), slug
@@ -107,7 +118,7 @@ def test_the_catalog_the_pdf_loading_page_and_claim(api: Api) -> None:
     assert "Step-by-Step Python Backend Integration with FastAPI" in catalog
     assert "Build a Python Backend for&nbsp;Your SurveyJS Forms" in catalog
     assert ">Python integration guide</a>" in catalog
-    assert catalog.count(">Run Example</a>") == 18
+    assert catalog.count(">Run Example</a>") == 21
     assert not re.search(r"\bPHP\b|Laravel", catalog)
     assert "Generating the PDF..." in api.get("/examples/server-pdf/loading").text
     claim = api.get("/claim").text

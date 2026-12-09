@@ -28,13 +28,21 @@ class Storage:
 
 
 def connect(path: Path) -> sqlite3.Connection:
-    """Open a database: rows by column name, WAL so readers don't block the writer, 5 s to wait for a lock."""
+    """Open a database: rows by column name, WAL so readers don't block the writer, 5 s to wait for a lock, and a
+    Unicode lower()."""
     conn = sqlite3.connect(path, check_same_thread=False, autocommit=True)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout = 5000")
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA foreign_keys = ON")
+    # SQLite's lower() folds ASCII only; records-query's text filters compare lower(column) with a value Python
+    # lowered, so 'É' must become 'é' here too, as in the list's own filter
+    conn.create_function("lower", 1, _lower, deterministic=True)
     return conn
+
+
+def _lower(value: object) -> object:
+    return value.lower() if isinstance(value, str) else value
 
 
 @contextmanager

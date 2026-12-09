@@ -8,6 +8,7 @@ static/vendor/ and point UNPKG at "/static/vendor" (README: Front end).
 """
 
 import json
+import re
 from functools import cache
 from typing import Any
 
@@ -32,13 +33,17 @@ SURVEYJS_SPECIFIERS = {
 # reference's lock file. highlight.js's own es/ files re-export its CommonJS lib/ (they are for bundlers), so a
 # browser gets no default export: @highlightjs/cdn-assets is the same release built as browser ES modules.
 HIGHLIGHT = f"{UNPKG}/@highlightjs/cdn-assets@11.12.0"
+# The languages shared/ui/code-highlight.js registers, read from its imports: a language a new copy of shared/ adds
+# (java, for the Spring Boot port) needs no change here
+HIGHLIGHT_LANGUAGES = re.findall(r"""from\s+['"]highlight\.js/lib/languages/([a-z0-9-]+)['"]""",
+                                 (ROOT / "shared/ui/code-highlight.js").read_text(encoding="utf-8"))
 THIRD_PARTY = {
     "chart.js": f"{UNPKG}/chart.js@4.5.1/dist/chart.js",
     "@kurkle/color": f"{UNPKG}/@kurkle/color@0.3.4/dist/color.esm.js",
     "lodash/debounce": f"{UNPKG}/lodash-es@4.18.1/debounce.js",
     "highlight.js/lib/core": f"{HIGHLIGHT}/es/core.min.js",
     **{f"highlight.js/lib/languages/{language}": f"{HIGHLIGHT}/es/languages/{language}.min.js"
-       for language in ("csharp", "javascript", "json", "php", "python", "typescript")},
+       for language in HIGHLIGHT_LANGUAGES},
 }
 
 HIGHLIGHT_THEME = f"{HIGHLIGHT}/styles/github-dark.min.css"

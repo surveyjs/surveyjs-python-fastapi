@@ -11,8 +11,10 @@ from fastapi import APIRouter, HTTPException, Request
 
 from app.auth import CurrentUser, User
 from app.db import Db, get_storage
+from app.integration.orders import record
 from app.integration.ttl_cache import Cache
 from app.relay.room_key import room_key, snapshot_path
+from app.settings import ROOT
 
 router = APIRouter()
 
@@ -67,6 +69,25 @@ def _row_counts(db: sqlite3.Connection) -> dict[str, int]:
     return {table: db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] for table in tables}
 
 
+def _order_count(db: sqlite3.Connection) -> str:
+    return f"{db.execute('SELECT COUNT(*) FROM orders').fetchone()[0]} rows"
+
+
+def _changed_orders(db: sqlite3.Connection) -> dict[str, Any]:
+    """records-edit: the orders that differ from shared/seed/orders.json, which Start over puts back."""
+    seed = {order["id"]: order for order in json.loads((ROOT / "shared/seed/orders.json").read_text(encoding="utf-8"))}
+    rows = [record(row) for row in db.execute("SELECT * FROM orders ORDER BY id")]
+    changed = [{"changed": fields, **row} for row in rows if row["id"] in seed
+               if (fields := [field for field in row if row[field] != seed[row["id"]].get(field)])]
+    ids = {row["id"] for row in rows}
+    return {
+        "orders": f"{len(rows)} rows",
+        "added": [row for row in rows if row["id"] not in seed],
+        "changed": changed,
+        "removed": [id for id in seed if id not in ids],
+    }
+
+
 def _relay_room(request: Request, relay: str) -> Any:
     settings = request.app.state.settings
     room = request.query_params.get("room", "")
@@ -108,6 +129,10 @@ def stored(slug: str, request: Request, db: sqlite3.Connection, user: User | Non
             return _claims(db, id)
         case "fill-together":
             return {"relay room": _relay_room(request, "fill"), "responses": _responses(db, "job-sheet", id, 3)}
+        case "records-load" | "records-query":
+            return {"orders": _order_count(db)}
+        case "records-edit":
+            return _changed_orders(db)
         case "dashboard":
             return {"responses": db.execute("SELECT COUNT(*) FROM responses WHERE form_id = 'feedback'").fetchone()[0]}
         case "creator-load-save":
